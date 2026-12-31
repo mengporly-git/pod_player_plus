@@ -6,7 +6,7 @@ class _PodVideoQualityController extends _PodVideoController {
 
   ///vimeo all quality urls
   List<VideoQalityUrls> vimeoOrVideoUrls = [];
-  late String _videoQualityUrl;
+  VideoPlayerController? _switchingQualityOf;
   String? _audioQualityUrl;
 
   ///invokes callback from external controller
@@ -49,21 +49,27 @@ class _PodVideoQualityController extends _PodVideoController {
   }
 
   void sortQualityVideoUrls(List<VideoQalityUrls>? urls) {
-    final urls0 = urls;
+    vimeoOrVideoUrls = [
+      for (final entry in urls ?? const <VideoQalityUrls>[])
+        if (entry.quality != 240 && (!kIsWeb || entry.quality != 144)) entry,
+    ]..sort((a, b) => a.quality.compareTo(b.quality));
+  }
 
-    ///has issues with 240p
-    urls0?.removeWhere((element) => element.quality == 240);
-
-    ///has issues with 144p in web
-    if (kIsWeb) {
-      urls0?.removeWhere((element) => element.quality == 144);
+  Iterable<VideoQalityUrls> _orderedQualities(List<int> priority) sync* {
+    for (final quality in priority.toSet()) {
+      for (final entry in vimeoOrVideoUrls) {
+        if (entry.quality == quality) yield entry;
+      }
     }
+    yield* vimeoOrVideoUrls.reversed.where(
+      (entry) => !priority.contains(entry.quality),
+    );
+  }
 
-    ///sort
-    urls0?.sort((a, b) => a.quality.compareTo(b.quality));
-
-    ///
-    vimeoOrVideoUrls = urls0 ?? [];
+  String _selectQuality(VideoQalityUrls entry) {
+    _audioQualityUrl = entry.audioUrl;
+    vimeoPlayingVideoQuality = entry.quality;
+    return entry.url;
   }
 
   ///get vimeo quality `ex: 1080p` url
@@ -83,24 +89,7 @@ class _PodVideoQualityController extends _PodVideoController {
       throw Exception('videoQuality cannot be empty');
     }
 
-    final fallback = vimeoOrVideoUrls[0];
-    VideoQalityUrls? urlWithQuality;
-    for (final quality in qualityList) {
-      urlWithQuality = vimeoOrVideoUrls.firstWhere(
-        (url) => url.quality == quality,
-        orElse: () => fallback,
-      );
-
-      if (urlWithQuality != fallback) {
-        break;
-      }
-    }
-
-    urlWithQuality ??= fallback;
-    _videoQualityUrl = urlWithQuality.url;
-    _audioQualityUrl = urlWithQuality.audioUrl;
-    vimeoPlayingVideoQuality = urlWithQuality.quality;
-    return _videoQualityUrl;
+    return _selectQuality(_orderedQualities(qualityList).first);
   }
 
   Future<List<VideoQalityUrls>> getVideoQualityUrlsFromYoutube(
@@ -112,69 +101,99 @@ class _PodVideoQualityController extends _PodVideoController {
   }
 
   Future<void> changeVideoQuality(int? quality) async {
-    if (vimeoOrVideoUrls.isEmpty) {
-      throw Exception('videoQuality cannot be empty');
+    final oldVideo = _videoCtr;
+    if (oldVideo == null ||
+        identical(_switchingQualityOf, oldVideo) ||
+        vimeoPlayingVideoQuality == quality) {
+      return;
     }
-    if (vimeoPlayingVideoQuality != quality) {
-      final selectedQuality = vimeoOrVideoUrls.firstWhere(
-        (element) => element.quality == quality,
-      );
-      _videoQualityUrl = selectedQuality.url;
-      _audioQualityUrl = selectedQuality.audioUrl;
-      podLog(_videoQualityUrl);
-      vimeoPlayingVideoQuality = quality;
-
-      final oldVideoController = _videoCtr;
-      final oldAudioController = _audioCtr;
-      final wasPlaying = oldVideoController?.value.isPlaying ?? isvideoPlaying;
-      final oldVolume = isMute ? 0.0 : oldVideoController?.value.volume ?? 1.0;
-
-      await _pausePlaybackControllers();
-      podVideoStateChanger(PodVideoState.paused);
-      podVideoStateChanger(PodVideoState.loading);
-      playingVideoUrl = _videoQualityUrl;
-
-      final newVideoController = VideoPlayerController.networkUrl(
-        Uri.parse(_videoQualityUrl),
-      );
-      final newAudioController = _createAudioController(_audioQualityUrl);
+    final selected = vimeoOrVideoUrls.firstWhere(
+      (entry) => entry.quality == quality,
+    );
+    _switchingQualityOf = oldVideo;
+    final oldAudio = _audioCtr;
+    final reuseAudio =
+        oldAudio != null && oldAudio.dataSource == selected.audioUrl;
+    final nextVideo = VideoPlayerController.networkUrl(
+      Uri.parse(selected.url),
+      closedCaptionFile: oldVideo.closedCaptionFile,
+      formatHint: oldVideo.formatHint,
+      videoPlayerOptions: oldVideo.videoPlayerOptions,
+      httpHeaders: oldVideo.httpHeaders,
+    );
+    final nextAudio = reuseAudio
+        ? oldAudio
+        : _createAudioController(selected.audioUrl);
+    var committed = false;
+    var pausedForSwitch = false;
+    try {
       await Future.wait([
-        newVideoController.initialize(),
-        if (newAudioController != null) newAudioController.initialize(),
+        nextVideo.initialize(),
+        if (!reuseAudio && nextAudio != null) nextAudio.initialize(),
       ]);
-      _correctYoutubePlaybackDuration(newVideoController, newAudioController);
+      if (!identical(oldVideo, _videoCtr)) return;
 
+      final corrected =
+          _videoPlayerType == PodVideoPlayerType.youtube &&
+          correctYoutubeDuration(nextVideo);
+      if (_videoPlayerType == PodVideoPlayerType.youtube &&
+          !reuseAudio &&
+          nextAudio != null) {
+        correctYoutubeDuration(nextAudio);
+      }
       await Future.wait([
-        newVideoController.setLooping(isLooping),
-        newVideoController.setVolume(oldVolume),
-        newVideoController.setPlaybackSpeed(_playbackSpeedValue),
-        if (newAudioController != null) ...[
-          newAudioController.setLooping(isLooping),
-          newAudioController.setVolume(oldVolume),
-          newAudioController.setPlaybackSpeed(_playbackSpeedValue),
+        nextVideo.setLooping(isLooping && !corrected && nextAudio == null),
+        nextVideo.setVolume(oldVideo.value.volume),
+        nextVideo.setPlaybackSpeed(_playbackSpeedValue),
+        if (!reuseAudio && nextAudio != null) ...[
+          nextAudio.setVolume(oldVideo.value.volume),
+          nextAudio.setPlaybackSpeed(_playbackSpeedValue),
         ],
       ]);
+      if (!identical(oldVideo, _videoCtr)) return;
 
-      oldVideoController?.removeListener(videoListener);
-      _videoCtr = newVideoController..addListener(videoListener);
-      _audioCtr = newAudioController;
-      _videoDuration = _videoCtr?.value.duration ?? Duration.zero;
-      await _seekPlaybackControllers(_videoPosition);
-
+      pausedForSwitch = true;
+      await _pausePlaybackControllers();
+      if (!identical(oldVideo, _videoCtr)) return;
+      final position = oldVideo.value.position;
       await Future.wait([
-        if (oldVideoController != null) oldVideoController.dispose(),
-        if (oldAudioController != null) oldAudioController.dispose(),
+        nextVideo.seekTo(position),
+        if (!reuseAudio && nextAudio != null) nextAudio.seekTo(position),
       ]);
+      if (!identical(oldVideo, _videoCtr)) return;
 
-      if (wasPlaying) {
-        podVideoStateChanger(PodVideoState.playing);
+      oldVideo.removeListener(videoListener);
+      _videoCtr = nextVideo..addListener(videoListener);
+      _audioCtr = nextAudio;
+      _hasDurationCorrection = corrected;
+      _videoDuration = nextVideo.value.duration;
+      playingVideoUrl = _selectQuality(selected);
+      committed = true;
+      _listneToVideoPosition();
+      if (_podVideoState == PodVideoState.playing) {
         await _playPlaybackControllers();
-      } else {
-        podVideoStateChanger(PodVideoState.paused);
       }
       onVimeoVideoQualityChanged?.call();
       update();
       update(['update-all']);
+    } finally {
+      if (identical(_switchingQualityOf, oldVideo)) _switchingQualityOf = null;
+      if (committed) {
+        await Future.wait([
+          oldVideo.dispose(),
+          if (!reuseAudio && oldAudio != null) oldAudio.dispose(),
+        ]);
+      } else {
+        await Future.wait([
+          nextVideo.dispose(),
+          if (!reuseAudio && nextAudio != null) nextAudio.dispose(),
+        ]);
+        if (pausedForSwitch &&
+            identical(oldVideo, _videoCtr) &&
+            _podVideoState == PodVideoState.playing) {
+          await _playPlaybackControllers();
+        }
+      }
     }
   }
 }

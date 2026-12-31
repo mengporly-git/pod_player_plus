@@ -5,7 +5,6 @@ class _PodBaseController extends GetxController {
   VideoPlayerController? _videoCtr;
   VideoPlayerController? _audioCtr;
   Timer? _audioSyncTimer;
-  bool _isSynchronizingAudio = false;
 
   ///
   late PodVideoPlayerType _videoPlayerType;
@@ -42,11 +41,7 @@ class _PodBaseController extends GetxController {
   ///**listners
 
   Future<void> videoListener() async {
-    if (!_videoCtr!.value.isInitialized) {
-      await _videoCtr!.initialize();
-    }
-    if (_videoCtr!.value.isInitialized) {
-      // _listneToVideoState();
+    if (_videoCtr?.value.isInitialized ?? false) {
       _listneToVideoPosition();
       _listneToVolume();
       if (kIsWeb && autoPlay && isMute && !_isWebAutoPlayDone) _webAutoPlay();
@@ -93,18 +88,12 @@ class _PodBaseController extends GetxController {
   }
 
   void _listneToVideoPosition() {
-    if ((_videoCtr?.value.duration.inSeconds ?? Duration.zero.inSeconds) < 60) {
-      _videoPosition = _videoCtr?.value.position ?? Duration.zero;
-      update(['video-progress']);
-      update(['update-all']);
-    } else {
-      if (_videoPosition.inSeconds !=
-          (_videoCtr?.value.position ?? Duration.zero).inSeconds) {
-        _videoPosition = _videoCtr?.value.position ?? Duration.zero;
-        update(['video-progress']);
-        update(['update-all']);
-      }
-    }
+    final position = _videoCtr?.value.position ?? Duration.zero;
+    if (_videoPosition == position) return;
+    final previous = _videoPosition;
+    _videoPosition = position;
+    update(['video-progress']);
+    if (previous.inSeconds != position.inSeconds) update(['update-all']);
   }
 
   void keyboardListener() {

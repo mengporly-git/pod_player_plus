@@ -30,7 +30,7 @@ class _WebSettingsDropdownState extends State<_WebSettingsDropdown> {
                 items: [
                   if (podCtr.vimeoOrVideoUrls.isNotEmpty)
                     PopupMenuItem(
-                      value: 'OUALITY',
+                      value: 'QUALITY',
                       child: _bottomSheetTiles(
                         title: podCtr.podPlayerLabels.quality,
                         icon: Icons.video_settings_rounded,
@@ -62,7 +62,7 @@ class _WebSettingsDropdownState extends State<_WebSettingsDropdown> {
                 ),
               );
               switch (settingsMenu) {
-                case 'OUALITY':
+                case 'QUALITY':
                   await _onVimeoQualitySelect(details, podCtr);
                 case 'SPEED':
                   await _onPlaybackSpeedSelect(details, podCtr);

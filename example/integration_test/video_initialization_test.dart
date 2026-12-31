@@ -22,7 +22,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(VideoPlayer), findsOneWidget);
 
-    final settings = find.byIcon(Icons.more_vert_rounded);
+    final settings = find.byIcon(Icons.settings_outlined);
     expect(settings, findsOneWidget);
     await tester.tap(settings);
     await tester.pumpAndSettle();

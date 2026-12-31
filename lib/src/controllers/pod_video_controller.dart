@@ -3,6 +3,13 @@ part of 'pod_getx_video_controller.dart';
 class _PodVideoController extends _PodUiController {
   bool _hasDurationCorrection = false;
   bool _isFinishingPlayback = false;
+  int _pendingSeeks = 0;
+  int _audioStallSamples = 0;
+  int _audioDriftSamples = 0;
+  bool _isSynchronizingAudio = false;
+  bool _audioPausedForVideo = false;
+
+  bool get _usesManualLooping => _hasDurationCorrection || _audioCtr != null;
 
   void _correctYoutubePlaybackDuration(
     VideoPlayerController? video,
@@ -20,10 +27,13 @@ class _PodVideoController extends _PodUiController {
   Future<void> videoListener() async {
     await super.videoListener();
     final video = _videoCtr;
-    if (!_hasDurationCorrection ||
-        _isFinishingPlayback ||
+    if (_isFinishingPlayback ||
+        _pendingSeeks != 0 ||
+        _podVideoState != PodVideoState.playing ||
         video == null ||
-        !video.value.isPlaying) {
+        !video.value.isInitialized ||
+        video.value.duration <= Duration.zero ||
+        (isLooping && !_usesManualLooping)) {
       return;
     }
 
@@ -31,26 +41,42 @@ class _PodVideoController extends _PodUiController {
     final remaining = value.duration - value.position;
     // AVFoundation can stall on the final frame while buffering the empty
     // tail. Only accept that frame when the actual content is fully buffered.
-    final isBufferedEnd =
-        value.isBuffering &&
+    final atCorrectedEnd =
+        _hasDurationCorrection &&
         remaining <= const Duration(milliseconds: 100) &&
-        value.buffered.any((range) => range.end >= value.duration);
-    if (remaining > Duration.zero && !isBufferedEnd) return;
+        (remaining <= Duration.zero ||
+            (value.isBuffering &&
+                value.buffered.any(
+                  (range) =>
+                      range.start <= value.position &&
+                      range.end >= value.duration,
+                )));
+    // Wait until video_player has applied its own seek to the last frame.
+    // A completion event can arrive before that seek finishes.
+    if (!(value.isCompleted && remaining <= Duration.zero) && !atCorrectedEnd) {
+      return;
+    }
 
     // The native asset may contain an empty tail after the actual content.
     // Stop or loop both tracks at the corrected end instead of waiting for it.
     _isFinishingPlayback = true;
     try {
       await _pausePlaybackControllers();
-      if (isLooping) {
-        await _seekPlaybackControllers(Duration.zero);
+      if (!identical(video, _videoCtr)) return;
+      await _seekPlaybackControllers(Duration.zero);
+      if (!identical(video, _videoCtr)) return;
+      if (isLooping && _podVideoState == PodVideoState.playing) {
         await _playPlaybackControllers();
-      } else {
+      } else if (_podVideoState == PodVideoState.playing) {
         video.value = video.value.copyWith(
-          position: video.value.duration,
           isCompleted: true,
           isBuffering: false,
         );
+        podVideoStateChanger(PodVideoState.paused);
+      }
+    } on Exception catch (error) {
+      podLog('Unable to reset playback: ${error.runtimeType}');
+      if (identical(video, _videoCtr)) {
         podVideoStateChanger(PodVideoState.paused);
       }
     } finally {
@@ -82,11 +108,20 @@ class _PodVideoController extends _PodUiController {
   ///*seek video
   /// Seek video to a duration.
   Future<void> seekTo(Duration moment) async {
+    final video = _videoCtr;
     final wasPlaying = _videoCtr?.value.isPlaying ?? false;
-    await _pausePlaybackControllers();
-    await _seekPlaybackControllers(moment);
-    if (wasPlaying) {
-      await _playPlaybackControllers();
+    _pendingSeeks++;
+    try {
+      await _pausePlaybackControllers();
+      if (!identical(video, _videoCtr)) return;
+      await _seekPlaybackControllers(moment);
+      if (wasPlaying &&
+          identical(video, _videoCtr) &&
+          _podVideoState == PodVideoState.playing) {
+        await _playPlaybackControllers();
+      }
+    } finally {
+      _pendingSeeks--;
     }
   }
 
@@ -145,7 +180,9 @@ class _PodVideoController extends _PodUiController {
     if (isvideoPlaying) {
       isShowOverlay(true);
       await _playPlaybackControllers();
-      isShowOverlay(false, delay: const Duration(seconds: 1));
+      if (_podVideoState == PodVideoState.playing) {
+        isShowOverlay(false, delay: const Duration(seconds: 1));
+      }
     } else {
       isShowOverlay(true);
       await _pausePlaybackControllers();
@@ -210,17 +247,14 @@ class _PodVideoController extends _PodUiController {
   Future<void> setLooping(bool isLooped) async {
     isLooping = isLooped;
     await Future.wait([
-      if (_videoCtr != null) _videoCtr!.setLooping(isLooping),
-      if (_audioCtr != null) _audioCtr!.setLooping(isLooping),
+      if (_videoCtr != null)
+        _videoCtr!.setLooping(isLooping && !_usesManualLooping),
+      if (_audioCtr != null) _audioCtr!.setLooping(false),
     ]);
   }
 
   Future<void> toggleLooping() async {
-    isLooping = !isLooping;
-    await Future.wait([
-      if (_videoCtr != null) _videoCtr!.setLooping(isLooping),
-      if (_audioCtr != null) _audioCtr!.setLooping(isLooping),
-    ]);
+    await setLooping(!isLooping);
     update();
     update(['update-all']);
   }
@@ -239,7 +273,16 @@ class _PodVideoController extends _PodUiController {
 
     if (videoController.value.isInitialized &&
         videoController.value.position >= videoController.value.duration) {
-      await _seekPlaybackControllers(Duration.zero);
+      _pendingSeeks++;
+      try {
+        await _seekPlaybackControllers(Duration.zero);
+      } finally {
+        _pendingSeeks--;
+      }
+      if (!identical(videoController, _videoCtr) ||
+          _podVideoState != PodVideoState.playing) {
+        return;
+      }
     }
 
     final audioController = _audioCtr;
@@ -251,9 +294,13 @@ class _PodVideoController extends _PodUiController {
       }
     }
 
-    await videoController.play();
-    if (audioController != null) {
-      await audioController.play();
+    await Future.wait([
+      videoController.play(),
+      if (audioController != null) audioController.play(),
+    ]);
+    if (audioController != null &&
+        identical(videoController, _videoCtr) &&
+        _podVideoState == PodVideoState.playing) {
       _startAudioSynchronization();
     }
   }
@@ -269,18 +316,21 @@ class _PodVideoController extends _PodUiController {
   Future<void> _seekPlaybackControllers(Duration position) async {
     final videoController = _videoCtr;
     if (videoController == null) return;
-
-    await videoController.seekTo(position);
-    final actualPosition = videoController.value.position;
-    if (_audioCtr != null) {
-      await _audioCtr!.seekTo(actualPosition);
-    }
+    final bounded = position < Duration.zero
+        ? Duration.zero
+        : position > videoController.value.duration
+        ? videoController.value.duration
+        : position;
+    await Future.wait([
+      videoController.seekTo(bounded),
+      if (_audioCtr case final audio?) audio.seekTo(bounded),
+    ]);
   }
 
   void _startAudioSynchronization() {
     _audioSyncTimer?.cancel();
     _audioSyncTimer = Timer.periodic(
-      const Duration(milliseconds: 250),
+      const Duration(milliseconds: 500),
       (_) => unawaited(_synchronizeAudio()),
     );
   }
@@ -288,10 +338,14 @@ class _PodVideoController extends _PodUiController {
   void _stopAudioSynchronization() {
     _audioSyncTimer?.cancel();
     _audioSyncTimer = null;
+    _audioStallSamples = 0;
+    _audioDriftSamples = 0;
+    _audioPausedForVideo = false;
   }
 
   Future<void> _synchronizeAudio() async {
-    if (_isSynchronizingAudio) return;
+    final syncTimer = _audioSyncTimer;
+    if (_isSynchronizingAudio || syncTimer == null) return;
 
     final videoController = _videoCtr;
     final audioController = _audioCtr;
@@ -304,29 +358,47 @@ class _PodVideoController extends _PodUiController {
 
     _isSynchronizingAudio = true;
     try {
-      if (!videoController.value.isPlaying) {
-        if (audioController.value.isPlaying) {
+      final video = videoController.value;
+      final audio = audioController.value;
+      if (!video.isPlaying || video.isBuffering) {
+        _audioDriftSamples = 0;
+        // A single buffering update can be a brief decoder or network hiccup.
+        if (++_audioStallSamples >= 2 && audio.isPlaying) {
+          _audioPausedForVideo = true;
           await audioController.pause();
         }
         return;
       }
 
-      if (videoController.value.isBuffering) {
-        if (audioController.value.isPlaying) {
-          await audioController.pause();
-        }
+      _audioStallSamples = 0;
+      if (audio.isBuffering && !_audioPausedForVideo) {
+        _audioDriftSamples = 0;
         return;
       }
-
-      final drift =
-          audioController.value.position - videoController.value.position;
-      if (drift.abs() > const Duration(milliseconds: 400)) {
-        await audioController.seekTo(videoController.value.position);
-      }
-      if (!audioController.value.isPlaying &&
-          !audioController.value.isBuffering) {
+      if (!audio.isPlaying) {
+        if (audio.isCompleted && !_audioPausedForVideo) return;
+        await audioController.seekTo(video.position);
+        if (!identical(_audioCtr, audioController) ||
+            !identical(syncTimer, _audioSyncTimer) ||
+            !videoController.value.isPlaying) {
+          return;
+        }
         await audioController.play();
+        _audioPausedForVideo = false;
+        return;
       }
+
+      final drift = (audio.position - video.position).abs();
+      if (drift <= const Duration(milliseconds: 550)) {
+        _audioDriftSamples = 0;
+      } else if (++_audioDriftSamples >= 3) {
+        // Ignore stale position samples and persistent buffering; a seek
+        // interrupts audible playback, so only correct sustained drift.
+        _audioDriftSamples = 0;
+        await audioController.seekTo(video.position);
+      }
+    } on Exception catch (error) {
+      podLog('Audio sync interrupted: ${error.runtimeType}');
     } finally {
       _isSynchronizingAudio = false;
     }

@@ -149,11 +149,10 @@ dependencies:
   pod_player_plus: <latest_version>
 ```
 
-Starting with 0.4.0, `pod_player_plus` requires Flutter 3.47 and Dart 3.13 or
-newer. Add `material_ui` to your app dependencies and import
-`package:material_ui/material_ui.dart` for your `MaterialApp` so the player
-controls can use its theme and localizations. See the
-[Flutter migration guide](https://docs.flutter.dev/release/breaking-changes/material-ui-and-cupertino-ui).
+`pod_player_plus` requires Flutter 3.47 and Dart 3.13 or newer. Version 0.4.2
+supports both Flutter's SDK `MaterialApp` and `material_ui`'s `MaterialApp`.
+If you use version 0.4.0 or 0.4.1, use
+`material_ui` for `MaterialApp` to supply the controls' localizations.
 
 ### Android
 
@@ -354,8 +353,10 @@ class _PlayVideoFromYoutubeState extends State<PlayVideoFromYoutube> {
 
 `PlayVideoFrom.youtube(...)` uses `video_player` with Pod controls. Playback
 stays inside the app, without an iframe, recommendations, or YouTube navigation.
-On Android and iOS, 1080p is the default first choice when YouTube supplies a
-playable stream; the next choices are 720p and 360p.
+The mobile quality picker offers 2160p (4K), 1440p (QHD), 1080p (FHD),
+720p (HD), 480p, and 360p when YouTube supplies compatible streams. Format
+support depends on the device decoder. The default startup preference is
+1080p, followed by 720p, 480p, and 360p.
 
 YouTube HD streams contain video and audio separately. Pod synchronizes both
 streams and uses an updated extractor client with its watch-page session.
@@ -366,7 +367,7 @@ You can configure the native quality preference:
 
 ```dart
 podPlayerConfig: const PodPlayerConfig(
-  videoQualityPriority: [1080, 720, 360],
+  videoQualityPriority: [2160, 1440, 1080, 720, 480, 360],
 ),
 ```
 

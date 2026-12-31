@@ -1,6 +1,6 @@
 name: pod_player_plus
 description: Vimeo and youtube player for flutter last version, Pod player provides customizable video player controls that support android, ios and web.
-version: 0.4.1
+version: 0.4.2
 homepage: https://github.com/mengporly-git/pod_player_plus
 
 environment:
@@ -21,4 +21,5 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  video_player_platform_interface: ^6.9.0
   very_good_analysis: ^11.0.0

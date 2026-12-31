@@ -1,3 +1,15 @@
+## 0.4.2
+
+- Use a compact light mobile settings sheet with raised quality labels and
+  animated transitions between pages.
+- Fix the settings sheet in apps that use Flutter's SDK Material or the
+  standalone `material_ui` package.
+- Reset playback to the start with the play button visible when a non-looping
+  video finishes.
+- Reduce interruptions when syncing separate YouTube audio and video tracks.
+- Start YouTube playback at 1080p when available and offer compatible options
+  up to 2160p, with fallback when the device cannot initialize a quality.
+
 ## 0.4.1
 
 - Update the README and pub.dev package page with the new pod player plus logo.

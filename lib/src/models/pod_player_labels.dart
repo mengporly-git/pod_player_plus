@@ -9,6 +9,7 @@ class PodPlayerLabels {
   final String loopVideo;
   final String playbackSpeed;
   final String quality;
+  final String qualityUnavailable;
   final String optionEnabled;
   final String optionDisabled;
   final String error;
@@ -26,7 +27,8 @@ class PodPlayerLabels {
     this.playbackSpeed = 'Playback speed',
     this.error = 'Error while playing video',
     this.quality = 'Quality',
-    this.optionEnabled = 'on',
-    this.optionDisabled = 'off',
+    this.qualityUnavailable = 'This quality could not be played.',
+    this.optionEnabled = 'On',
+    this.optionDisabled = 'Off',
   });
 }

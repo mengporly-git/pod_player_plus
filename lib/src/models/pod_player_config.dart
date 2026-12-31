@@ -3,18 +3,17 @@ class PodPlayerConfig {
   final bool isLooping;
   final bool forcedVideoFocus;
 
-  /// Initial video quality priority. The first available option will be used,
-  /// from start to the end of this list. If all options informed are not
-  /// available or if nothing is provided, 360p is used.
+  /// Initial video quality priority. The player tries the listed qualities in
+  /// order, then falls back to the best remaining available quality.
   ///
-  /// Default value is [1080, 720, 360]
+  /// Defaults to `[1080, 720, 480, 360]`.
   final List<int> videoQualityPriority;
 
   const new({
     this.autoPlay = true,
     this.isLooping = false,
     this.forcedVideoFocus = false,
-    this.videoQualityPriority = const [1080, 720, 360],
+    this.videoQualityPriority = const [1080, 720, 480, 360],
   });
 
   PodPlayerConfig copyWith({

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,7 +14,10 @@ void main() {
       playVideoFrom: PlayVideoFrom.youtube(
         'https://www.youtube.com/watch?v=0jSgcE-sxeo',
       ),
-      podPlayerConfig: const PodPlayerConfig(autoPlay: false),
+      podPlayerConfig: const PodPlayerConfig(
+        autoPlay: false,
+        videoQualityPriority: [1080, 720, 360],
+      ),
     );
     Object? initializationError;
     final initialization = controller.initialise().catchError((Object error) {
@@ -92,12 +96,41 @@ void main() {
         controller.totalVideoLength,
       );
 
-      await tester.tap(find.byIcon(Icons.more_vert_rounded));
+      await tester.tap(find.byIcon(Icons.settings_outlined));
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('1080p'), findsOneWidget);
       await tester.tap(find.text('Quality'));
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.pump(const Duration(milliseconds: 400));
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        expect(find.text('2160p'), findsOneWidget);
+        expect(find.text('1440p'), findsOneWidget);
+        await tester.tap(find.text('2160p'));
+        for (
+          var i = 0;
+          i < 40 && controller.videoPlayerValue!.size.height != 2160;
+          i++
+        ) {
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+        expect(controller.videoPlayerValue!.size.height, 2160);
+        controller.play();
+        final start = controller.currentVideoPosition;
+        for (
+          var i = 0;
+          i < 30 && controller.currentVideoPosition <= start;
+          i++
+        ) {
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+        expect(controller.currentVideoPosition, greaterThan(start));
+        expect(controller.videoPlayerValue!.hasError, isFalse);
+        controller.pause();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.byIcon(Icons.settings_outlined));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('Quality'));
+        await tester.pump(const Duration(milliseconds: 400));
+      }
       expect(find.text('720p'), findsOneWidget);
       await tester.tap(find.text('720p'));
       for (
@@ -126,6 +159,7 @@ void main() {
       for (var i = 0; i < 30; i++) {
         await tester.pump(const Duration(milliseconds: 500));
         if (controller.videoPlayerValue!.isCompleted &&
+            controller.currentVideoPosition == Duration.zero &&
             !controller.isVideoPlaying) {
           break;
         }
@@ -134,10 +168,8 @@ void main() {
       expect(controller.videoPlayerValue!.isCompleted, isTrue);
       expect(controller.isVideoPlaying, isFalse);
       expect(controller.isVideoBuffering, isFalse);
-      expect(
-        controller.videoPlayerValue!.position,
-        controller.totalVideoLength,
-      );
+      expect(controller.videoState, PodVideoState.paused);
+      expect(controller.currentVideoPosition, Duration.zero);
 
       await controller
           .videoSeekTo(
@@ -150,7 +182,9 @@ void main() {
       );
 
       controller.play();
-      await tester.pump(const Duration(seconds: 1));
+      for (var i = 0; i < 24 && !controller.isVideoPlaying; i++) {
+        await tester.pump(const Duration(milliseconds: 250));
+      }
       expect(controller.isVideoPlaying, isTrue);
       expect(
         controller.currentVideoPosition,
@@ -159,7 +193,7 @@ void main() {
 
       controller.pause();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.byIcon(Icons.more_vert_rounded));
+      await tester.tap(find.byIcon(Icons.settings_outlined));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('Loop Video'));
       await tester.pump(const Duration(milliseconds: 400));
@@ -170,7 +204,10 @@ void main() {
       controller.play();
       for (var i = 0; i < 30; i++) {
         await tester.pump(const Duration(milliseconds: 500));
-        if (controller.currentVideoPosition < const Duration(seconds: 5)) break;
+        if (controller.isVideoPlaying &&
+            controller.currentVideoPosition < const Duration(seconds: 5)) {
+          break;
+        }
       }
       expect(
         controller.currentVideoPosition,

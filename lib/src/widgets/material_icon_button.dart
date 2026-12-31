@@ -26,7 +26,6 @@ class MaterialIconButton extends StatelessWidget {
       shape: const CircleBorder(),
       child: Tooltip(
         message: toolTipMesg,
-        // textStyle: TextStyle(fontSize: 0.01),
         child: InkWell(
           borderRadius: BorderRadius.circular(radius * 4),
           onHover: onHover,

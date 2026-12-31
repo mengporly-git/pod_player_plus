@@ -76,8 +76,10 @@ class PodGetXVideoController extends _PodGesturesController {
     try {
       await _initializePlayer();
       await Future.wait([
-        if (_videoCtr != null) _videoCtr!.initialize(),
-        if (_audioCtr != null) _audioCtr!.initialize(),
+        if (_videoCtr case final video? when !video.value.isInitialized)
+          video.initialize(),
+        if (_audioCtr case final audio? when !audio.value.isInitialized)
+          audio.initialize(),
       ]);
       _correctYoutubePlaybackDuration(_videoCtr, _audioCtr);
       _videoDuration = _videoCtr?.value.duration ?? Duration.zero;
@@ -134,25 +136,7 @@ class PodGetXVideoController extends _PodGesturesController {
         playingVideoUrl = url;
 
       case PodVideoPlayerType.youtube:
-        final urls = await getVideoQualityUrlsFromYoutube(
-          playVideoFrom.dataSource!,
-          playVideoFrom.live,
-        );
-        final url = await getUrlFromVideoQualityUrls(
-          qualityList: podPlayerConfig.videoQualityPriority,
-          videoUrls: urls,
-        );
-
-        ///
-        _videoCtr = VideoPlayerController.networkUrl(
-          Uri.parse(url),
-          closedCaptionFile: playVideoFrom.closedCaptionFile,
-          formatHint: playVideoFrom.formatHint,
-          videoPlayerOptions: playVideoFrom.videoPlayerOptions,
-          httpHeaders: playVideoFrom.httpHeaders,
-        );
-        _audioCtr = _createAudioController(_audioQualityUrl);
-        playingVideoUrl = url;
+        await _initializeYoutube();
 
       case PodVideoPlayerType.vimeo:
         await getQualityUrlsFromVimeoId(
@@ -215,6 +199,48 @@ class PodGetXVideoController extends _PodGesturesController {
         );
         playingVideoUrl = url;
     }
+  }
+
+  Future<void> _initializeYoutube() async {
+    sortQualityVideoUrls(
+      await getVideoQualityUrlsFromYoutube(
+        playVideoFrom.dataSource!,
+        playVideoFrom.live,
+      ),
+    );
+    final candidates = _orderedQualities(podPlayerConfig.videoQualityPriority)
+        .toList();
+    Exception? lastError;
+    for (final entry in candidates) {
+      final video = VideoPlayerController.networkUrl(
+        Uri.parse(entry.url),
+        closedCaptionFile: playVideoFrom.closedCaptionFile,
+        formatHint: playVideoFrom.formatHint,
+        videoPlayerOptions: playVideoFrom.videoPlayerOptions,
+        httpHeaders: playVideoFrom.httpHeaders,
+      );
+      final audio = _createAudioController(entry.audioUrl);
+      try {
+        await Future.wait([
+          video.initialize(),
+          if (audio != null) audio.initialize(),
+        ]);
+        _videoCtr = video;
+        _audioCtr = audio;
+        playingVideoUrl = _selectQuality(entry);
+        return;
+      } on Exception catch (error) {
+        lastError = error;
+        vimeoOrVideoUrls.remove(entry);
+        await Future.wait([
+          video.dispose(),
+          if (audio != null) audio.dispose(),
+        ]);
+        podLog('YouTube ${entry.quality}p could not initialize');
+      }
+    }
+    if (lastError != null) throw lastError;
+    throw StateError('No playable YouTube video quality was found');
   }
 
   ///Listning on keyboard events

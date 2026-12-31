@@ -15,13 +15,8 @@ class _PlayVideoFromVimeoIdState extends State<PlayVideoFromYoutube> {
   @override
   void initState() {
     controller = PodPlayerController(
-      playVideoFrom: PlayVideoFrom.youtube(
-        'https://www.youtube.com/watch?v=0jSgcE-sxeo',
-      ),
-      podPlayerConfig: const PodPlayerConfig(
-        videoQualityPriority: [1080, 720, 360],
-        autoPlay: false,
-      ),
+      playVideoFrom: PlayVideoFrom.youtube('https://youtu.be/so71oYItr7U'),
+      podPlayerConfig: const PodPlayerConfig(autoPlay: false),
     )..initialise();
     super.initState();
   }

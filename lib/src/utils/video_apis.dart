@@ -321,41 +321,45 @@ class VideoApis {
     Future<bool> Function(VideoQalityUrls quality)? isPlayable,
   }) async {
     Future<List<VideoQalityUrls>> playable(List<VideoQalityUrls> urls) async {
-      if (isPlayable == null) return urls;
-      final results = await Future.wait(urls.map(isPlayable));
-      return [
-        for (var i = 0; i < urls.length; i++)
-          if (results[i]) urls[i],
-      ];
+      final byQuality = <int, List<VideoQalityUrls>>{};
+      for (final url in urls) {
+        (byQuality[url.quality] ??= []).add(url);
+      }
+      final results = await Future.wait(
+        byQuality.values.map((variants) async {
+          for (final url in variants) {
+            if (isPlayable == null || await isPlayable(url)) return url;
+          }
+          return null;
+        }),
+      );
+      return results.nonNulls.toList();
     }
 
-    var primaryMuxedUrls = <VideoQalityUrls>[];
+    List<VideoQalityUrls> candidates(StreamManifest manifest) => [
+      // Prefer audio and video in one stream at the same resolution.
+      ..._getMuxedYoutubeQualityUrls(manifest),
+      if (_supportsAdaptiveYoutubePlayback)
+        ..._getAdaptiveYoutubeQualityUrls(manifest),
+    ];
+
+    var primaryMuxed = <VideoQalityUrls>[];
     if (_supportsAdaptiveYoutubePlayback) {
       try {
         final manifest = await loadManifest(const [_youtubeVisionOsClient]);
-        primaryMuxedUrls = _getMuxedYoutubeQualityUrls(manifest);
-        final urls = await playable(_getAdaptiveYoutubeQualityUrls(manifest));
-        if (urls.isNotEmpty) return urls;
+        final urls = await playable(candidates(manifest));
+        if (urls.any((entry) => entry.audioUrl != null)) return urls;
+        primaryMuxed = urls;
       } on Object catch (error) {
-        debugPrint(
-          'Primary YouTube manifest failed; trying the default client: $error',
-        );
+        debugPrint('Primary YouTube manifest failed: ${error.runtimeType}');
       }
     }
 
     try {
-      final manifest = await loadManifest(null);
-      // The default client can also supply HD video and separate audio, even
-      // when the primary client was blocked. Only use muxed streams if needed.
-      if (_supportsAdaptiveYoutubePlayback) {
-        final urls = await playable(_getAdaptiveYoutubeQualityUrls(manifest));
-        if (urls.isNotEmpty) return urls;
-      }
-      final muxedUrls = await playable(_getMuxedYoutubeQualityUrls(manifest));
-      return muxedUrls.isEmpty ? await playable(primaryMuxedUrls) : muxedUrls;
+      final urls = await playable(candidates(await loadManifest(null)));
+      return urls.isEmpty ? primaryMuxed : urls;
     } on Object {
-      final urls = await playable(primaryMuxedUrls);
-      if (urls.isNotEmpty) return urls;
+      if (primaryMuxed.isNotEmpty) return primaryMuxed;
       rethrow;
     }
   }
@@ -368,43 +372,49 @@ class VideoApis {
   static List<VideoQalityUrls> _getAdaptiveYoutubeQualityUrls(
     StreamManifest manifest,
   ) {
-    final videoStreams = manifest.videoOnly
-        .where((stream) => stream.videoCodec.contains('avc'))
-        .toList();
+    final videoStreams =
+        manifest.videoOnly
+            .where((stream) => _videoCodecPreference(stream) != null)
+            .toList()
+          ..sort((a, b) {
+            final codec = _videoCodecPreference(a)!
+                .compareTo(_videoCodecPreference(b)!);
+            if (codec != 0) return codec;
+            final fps = b.framerate.compareTo(a.framerate);
+            return fps == 0 ? b.bitrate.compareTo(a.bitrate) : fps;
+          });
     final audioStreams =
         manifest.audioOnly
-            .where((stream) => stream.audioCodec.contains('mp4a'))
+            .where((stream) => stream.audioCodec.startsWith('mp4a'))
             .toList()
           ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
 
-    if (videoStreams.isEmpty || audioStreams.isEmpty) {
-      return [];
+    return [
+      for (final stream in videoStreams)
+        if (_parseYoutubeQuality(stream.qualityLabel) case final quality?)
+          for (final audio in audioStreams)
+            VideoQalityUrls(
+              quality: quality,
+              url: stream.url.toString(),
+              audioUrl: audio.url.toString(),
+            ),
+    ];
+  }
+
+  static int? _videoCodecPreference(VideoOnlyStreamInfo stream) {
+    final codec = stream.videoCodec.toLowerCase();
+    final mp4 = stream.container == StreamContainer.mp4;
+    if (mp4 && codec.startsWith('avc')) return 0;
+    if (mp4 && (codec.startsWith('hvc1') || codec.startsWith('hev1'))) return 1;
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        (mp4 || stream.container == StreamContainer.webM) &&
+        (codec.startsWith('vp9') || codec.startsWith('vp09'))) {
+      return 2;
     }
-
-    final audioUrl = audioStreams.first.url.toString();
-    final streamsByQuality = <int, VideoOnlyStreamInfo>{};
-    for (final stream in videoStreams) {
-      final quality = _parseYoutubeQuality(stream.qualityLabel);
-      if (quality == null) continue;
-
-      final existing = streamsByQuality[quality];
-      if (existing == null ||
-          stream.framerate.compareTo(existing.framerate) > 0 ||
-          (stream.framerate == existing.framerate &&
-              stream.bitrate.compareTo(existing.bitrate) > 0)) {
-        streamsByQuality[quality] = stream;
-      }
-    }
-
-    return streamsByQuality.entries
-        .map(
-          (entry) => VideoQalityUrls(
-            quality: entry.key,
-            url: entry.value.url.toString(),
-            audioUrl: audioUrl,
-          ),
-        )
-        .toList();
+    // Some Apple devices can play AV1 in MP4. The player can fall back to a
+    // lower quality when the native decoder cannot initialize that stream.
+    if (mp4 && codec.startsWith('av01')) return 3;
+    return null;
   }
 
   static List<VideoQalityUrls> _getMuxedYoutubeQualityUrls(

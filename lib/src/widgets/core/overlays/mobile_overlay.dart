@@ -69,7 +69,7 @@ class _MobileOverlay extends StatelessWidget {
                     podCtr.toggleVideoOverlay();
                   }
                 },
-                child: const Icon(Icons.more_vert_rounded),
+                child: const Icon(Icons.settings_outlined),
               ),
             ],
           ),
@@ -101,9 +101,19 @@ class _MobileOverlay extends StatelessWidget {
   }
 
   void _bottomSheet(BuildContext context) {
-    showModalBottomSheet<void>(
+    final localizations = MaterialLocalizations.of(context);
+    showGeneralDialog<void>(
       context: context,
-      builder: (context) => SafeArea(child: _MobileBottomSheet(tag: tag)),
+      barrierDismissible: true,
+      barrierLabel: localizations.modalBarrierDismissLabel,
+      barrierColor: const Color(0x66000000),
+      transitionDuration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 300),
+      pageBuilder: (_, animation, _) => Localizations.override(
+        context: context,
+        child: _MobileBottomSheet(tag: tag, routeAnimation: animation),
+      ),
     );
   }
 }

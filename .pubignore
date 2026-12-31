@@ -1,4 +1,6 @@
 /build
 /example/build
+/example/android/build
 /example/assets/SampleVideo_720x480_20mb.mp4
+/screenshots/pod-player-plus-*.png
 /scripts

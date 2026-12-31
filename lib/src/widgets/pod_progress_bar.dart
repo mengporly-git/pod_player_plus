@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../controllers/pod_getx_video_controller.dart';
 import '../models/pod_progress_bar_config.dart';
+import '../utils/enums.dart';
 
 /// Renders progress bar for the video using custom paint.
 class PodProgressBar extends StatefulWidget {
@@ -71,7 +72,7 @@ class _PodProgressBarState extends State<PodProgressBar> {
                 _controllerWasPlaying =
                     podCtr.videoCtr?.value.isPlaying ?? false;
                 if (_controllerWasPlaying) {
-                  unawaited(podCtr.videoCtr?.pause());
+                  podCtr.podVideoStateChanger(PodVideoState.paused);
                 }
 
                 if (widget.onDragStart != null) {
@@ -89,7 +90,7 @@ class _PodProgressBarState extends State<PodProgressBar> {
               },
               onHorizontalDragEnd: (details) {
                 if (_controllerWasPlaying) {
-                  unawaited(podCtr.videoCtr?.play());
+                  podCtr.podVideoStateChanger(PodVideoState.playing);
                 }
                 podCtr.toggleVideoOverlay();
 

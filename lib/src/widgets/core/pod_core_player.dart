@@ -14,15 +14,15 @@ class _PodCoreVideoPlayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final podCtr = Get.find<PodGetXVideoController>(tag: tag);
-    return Builder(
+    final player = Builder(
       builder: (ctrx) {
-        return KeyboardListener(
+        return Focus(
           autofocus: true,
-          focusNode:
-              (podCtr.isFullScreen ? FocusNode() : podCtr.keyboardFocusWeb) ??
-              FocusNode(),
-          onKeyEvent: (value) =>
-              podCtr.onKeyBoardEvents(event: value, appContext: ctrx, tag: tag),
+          focusNode: podCtr.isFullScreen ? null : podCtr.keyboardFocusWeb,
+          onKeyEvent: (_, value) {
+            podCtr.onKeyBoardEvents(event: value, appContext: ctrx, tag: tag);
+            return KeyEventResult.ignored;
+          },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -144,6 +144,23 @@ class _PodCoreVideoPlayer extends StatelessWidget {
           ),
         );
       },
+    );
+    if (Localizations.of<MaterialLocalizations>(
+          context,
+          MaterialLocalizations,
+        ) !=
+        null) {
+      return player;
+    }
+    final locale = Localizations.maybeLocaleOf(context) ?? const Locale('en');
+    // An app using Flutter's in-SDK MaterialApp has a different delegate type.
+    return Localizations.override(
+      context: context,
+      locale: GlobalMaterialLocalizations.delegate.isSupported(locale)
+          ? locale
+          : const Locale('en'),
+      delegates: const [GlobalMaterialLocalizations.delegate],
+      child: player,
     );
   }
 }
